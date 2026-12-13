@@ -7,7 +7,7 @@ import bisect
 import random
 import sys
 import threading
-from enum import Enum, auto
+from enum import Enum
 from gettext import gettext as _
 from typing import TYPE_CHECKING
 
@@ -25,13 +25,6 @@ if TYPE_CHECKING:
     from typing import Any
 
     from wordbook.main import Application
-
-
-class SearchStatus(Enum):
-    NONE = auto()
-    SUCCESS = auto()
-    FAILURE = auto()
-    RESET = auto()
 
 
 class Page(str, Enum):
@@ -88,8 +81,9 @@ class WordbookWindow(Adw.ApplicationWindow):
 
     # Search
     _searched_term: str | None = None
-    _active_thread: threading.Thread | None = None
-    _search_cancellation_event: threading.Event | None = None
+    _search_gen: int = 0
+    _spinner_timer: int | None = None
+    _pending_search: tuple[str, bool] | None = None
     _completion: SearchCompletion
     _live_search_delay_timer = None
 
@@ -282,125 +276,126 @@ class WordbookWindow(Adw.ApplicationWindow):
         self._toggle_favorites_filter()
 
     def on_search_clicked(self, _button=None, text=None, update_history: bool = True):
-        """Initiates a search, cancelling any previous search."""
+        """Start a search; newer searches supersede older ones via _search_gen."""
         if self._live_search_delay_timer is not None:
             GLib.source_remove(self._live_search_delay_timer)
             self._live_search_delay_timer = None
+        self._cancel_spinner()
 
         self._completion.clear()
-
-        self._clear_definitions()
-
         if text is None:
             text = self._search_entry.get_text().strip()
 
+        self._search_gen += 1
+        gen = self._search_gen
+
         if not text:
+            self._searched_term = None
+            self._pending_search = None
+            self._clear_definitions()
             self._page_switch(Page.WELCOME)
             return
 
-        if self._active_thread and self._active_thread.is_alive():
-            if self._search_cancellation_event:
-                self._search_cancellation_event.set()
+        if self._wn_instance is None:
+            # Replayed by _complete_initialization.
+            self._pending_search = (text, update_history)
+            return
 
-        self._page_switch(Page.SPINNER)
-
-        self._search_cancellation_event = threading.Event()
-        self._active_thread = threading.Thread(
+        self._searched_term = text
+        self._spinner_timer = GLib.timeout_add(120, self._maybe_show_spinner, gen)
+        threading.Thread(
             target=self.threaded_search,
-            args=[text, self._search_cancellation_event, update_history],
+            args=[text, gen, update_history],
             daemon=True,
-        )
-        self._active_thread.start()
+        ).start()
 
-    def threaded_search(self, text, cancellation_event, update_history: bool):
-        """
-        Performs the search in a background thread.
-        This prevents the UI from freezing during network or intensive search operations.
-        """
-        if cancellation_event.is_set():
-            return
+    def _cancel_spinner(self) -> None:
+        if self._spinner_timer is not None:
+            GLib.source_remove(self._spinner_timer)
+            self._spinner_timer = None
 
-        out = self._search(text)
+    def _maybe_show_spinner(self, gen: int) -> bool:
+        self._spinner_timer = None
+        if gen == self._search_gen:
+            self._clear_definitions()
+            self._page_switch(Page.SPINNER)
+        return False
 
-        if cancellation_event.is_set():
-            return
+    def threaded_search(self, text, gen: int, update_history: bool):
+        """Run the lookup off the main thread, then hand the result to the main loop."""
+        out = None
+        try:
+            out = self._search(text, gen)
+        except Exception:
+            utils.log_error(f"Search worker failed for {text!r}")
+        if gen == self._search_gen:
+            GLib.idle_add(self._on_search_finished, gen, text, out, update_history)
 
-        if out is not None and not out.get("result"):
-            out["suggestions"] = (
-                process.extract(
-                    text,
-                    self._wn_wordlist if self._wn_wordlist else [],
-                    limit=5,
-                    scorer=fuzz.QRatio,
-                    score_cutoff=70,
-                )
-                if len(text) > 2
-                else []
-            )
+    def _on_search_finished(self, gen: int, search_term, result, update_history: bool = True):
+        """Apply search results on the main thread."""
+        if gen != self._search_gen:
+            return False
+        self._cancel_spinner()
 
-        GLib.idle_add(self._on_search_finished, text, out, update_history)
+        try:
+            self._show_search_result(search_term, result)
+        except Exception:
+            utils.log_error(f"Failed to apply search UI for {search_term!r}")
+            self._searched_term = None
+            self._show_search_failure([])
+            return False
 
-    def _on_search_finished(self, search_term, result, update_history: bool = True):
-        """Handles the result of a search on the main thread."""
-        self._searched_term = search_term
+        if result and result.get("result") and update_history:
+            if Settings.get().live_search:
+                self._add_to_history_delayed(result["term"])
+            else:
+                self._add_to_history(result["term"])
+        return False
 
-        if not result:
-            self._page_switch(Page.WELCOME)
-            return
+    def _show_search_result(self, search_term: str, result: dict[str, Any] | None) -> None:
+        invalid = bool(result and result.get("invalid_input"))
+        self._searched_term = search_term if result and result.get("result") else None
 
-        status = result.get("status", SearchStatus.SUCCESS if result.get("result") else SearchStatus.FAILURE)
-
-        if status == SearchStatus.SUCCESS:
+        if result and result.get("result"):
             self._populate_definitions(result["result"])
             self._page_switch(Page.CONTENT)
-
-            if update_history:
-                if Settings.get().live_search:
-                    self._add_to_history_delayed(result["term"])
-                else:
-                    self._add_to_history(result["term"])
-
-        elif status == SearchStatus.FAILURE:
-            suggestions = result.get("suggestions", [])
-
-            suggestion_links = [
-                f'<a href="search;{suggestion}">{suggestion}</a>' for suggestion, score, _ in suggestions if score > 70
-            ]
-
-            if suggestion_links:
-                suggestions_markup = f"Did you mean: {', '.join(suggestion_links)}?"
-                self._search_fail_description_label.set_markup(suggestions_markup)
-                self._search_fail_description_label.set_visible(True)
-            else:
-                self._search_fail_description_label.set_markup("")
-                self._search_fail_description_label.set_visible(False)
-
-            self._page_switch(Page.SEARCH_FAIL)
-        else:  # RESET or other cases
+        elif invalid:
+            self._clear_definitions()
             self._page_switch(Page.WELCOME)
+            if not Settings.get().live_search:
+                self._new_error(
+                    _("Invalid input"),
+                    _("Nothing definable was found in your search input"),
+                )
+        else:
+            self._show_search_failure(result.get("suggestions", []) if result else [])
 
-        self._active_thread = None
+    def _show_search_failure(self, suggestions: list[tuple[str, float, int]]) -> None:
+        self._clear_definitions()
+        links = ", ".join(
+            f'<a href="search;{GLib.markup_escape_text(s)}">{GLib.markup_escape_text(s)}</a>'
+            for s, _score, _i in suggestions
+        )
+        label = self._search_fail_description_label
+        label.set_markup(_("Did you mean: {suggestions}?").format(suggestions=links) if links else "")
+        label.set_visible(bool(links))
+        self._page_switch(Page.SEARCH_FAIL)
 
     def refresh_current_search_pronunciations(self) -> None:
-        """Refreshes the visible search result after accent changes without touching history."""
-        visible_page = self._main_stack.get_visible_child_name()
+        """Re-run the in-flight lookup, or the shown definition, after an accent change."""
+        if self._searched_term:
+            self.on_search_clicked(text=self._searched_term, update_history=False)
 
-        if not self._searched_term:
-            return
-
-        if visible_page != Page.CONTENT.value:
-            return
-
-        self.on_search_clicked(text=self._searched_term, update_history=False)
-
-    def trigger_search(self, text):
+    def trigger_search(self, text, update_history: bool = True):
         if not text or not text.strip():
             return
         self._search_entry.handler_block_by_func(self._on_entry_changed)
         self._search_entry.set_text(text)
         self._search_entry.set_position(len(text))
         self._search_entry.handler_unblock_by_func(self._on_entry_changed)
-        self.on_search_clicked(text=text)
+        # The blocked "changed" handler normally shows the clear icon.
+        self._search_entry.props.secondary_icon_name = "edit-clear-symbolic"
+        self.on_search_clicked(text=text, update_history=update_history)
 
     def _on_def_press_event(self, _click, n_press, _x, _y):
         """Handles the first part of a double-click event on the definition view."""
@@ -452,6 +447,7 @@ class WordbookWindow(Adw.ApplicationWindow):
         if self._live_search_delay_timer is not None:
             GLib.source_remove(self._live_search_delay_timer)
             self._live_search_delay_timer = None
+        self._cancel_spinner()
 
         history_list = []
         if self._search_history:
@@ -484,7 +480,9 @@ class WordbookWindow(Adw.ApplicationWindow):
 
     def _on_entry_icon_clicked(self, _widget, icon_position):
         if icon_position == Gtk.EntryIconPosition.SECONDARY:
-            self.trigger_search("")
+            # trigger_search ignores empty input, so clear explicitly.
+            self._search_entry.set_text("")
+            self.on_search_clicked(text="")
 
     def _on_clear_history(self, _widget):
         """Clears non-favorited items from the search history."""
@@ -648,7 +646,7 @@ class WordbookWindow(Adw.ApplicationWindow):
         pron: base.PronunciationInfo | None,
         lemma: str,
     ) -> Gtk.Box:
-        """Creates a row: [header label] [IPA (dimmed)] [play btn] [info btn?]"""
+        """Creates a row: [header label] [IPA (dimmed)] [play btn]."""
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
 
         header_label = Gtk.Label(
@@ -660,9 +658,7 @@ class WordbookWindow(Adw.ApplicationWindow):
             selectable=True,
         )
         box.append(header_label)
-
         self._append_pronunciation_controls(box, pron, lemma)
-
         return box
 
     def _create_definition_row(self, synset: dict[str, Any], definition_number: int) -> Gtk.Box:
@@ -834,33 +830,32 @@ class WordbookWindow(Adw.ApplicationWindow):
         dialog.add_response("dismiss", _("Dismiss"))
         dialog.choose(self)
 
-    def _page_switch(self, page: Page) -> bool:
-        """Switches the visible page in the main stack."""
-        utils.log_info(f"Switching to page: {page}")
-        if page == "content_page":
-            GLib.idle_add(self._main_scroll.get_vadjustment().set_value, 0)
-        GLib.idle_add(self._main_stack.set_visible_child_name, page)
-        return False
+    def _page_switch(self, page: Page) -> None:
+        """Switch the main stack page (main thread only)."""
+        utils.log_info(f"Switching to page: {page.value}")
+        self._main_stack.set_visible_child_name(page.value)
+        if page == Page.CONTENT:
+            adj = self._main_scroll.get_vadjustment()
+            adj.set_value(0)
+            GLib.idle_add(adj.set_value, 0)
 
-    def _search(self, search_text: str) -> dict[str, Any] | None:
-        """Cleans input text, passes it to the backend for definition, and handles errors."""
+    def _search(self, search_text: str, gen: int) -> dict[str, Any] | None:
+        """Clean input, fetch WordNet definitions, then add IPA fallback or suggestions."""
         text = base.clean_search_terms(search_text)
-        if text and text.strip():
-            if self._wn_instance:
-                return base.format_output(
-                    text,
-                    self._wn_instance,
-                    accent=Settings.get().pronunciations_accent.code,
-                )
-            else:
-                return None  # WordNet instance not ready yet
-        if not Settings.get().live_search:
-            GLib.idle_add(
-                self._new_error,
-                _("Invalid input"),
-                _("Nothing definable was found in your search input"),
-            )
-        return None
+        if not text:
+            return {"term": search_text, "result": None, "invalid_input": True}
+        if not self._wn_instance:
+            return None
+
+        accent = Settings.get().pronunciations_accent.code
+        out = base.fetch_definition(text, self._wn_instance, accent=accent)
+        if gen != self._search_gen:
+            return out
+        if out.get("result"):
+            base.fill_fallback_ipa(out, accent)
+        elif len(text) > 2 and self._wn_wordlist:
+            out["suggestions"] = process.extract(text, self._wn_wordlist, limit=5, scorer=fuzz.QRatio, score_cutoff=70)
+        return out
 
     def _get_completion_items(self, text: str, limit: int) -> list[str]:
         if limit <= 0 or not text.strip() or not self._wn_wordlist:
@@ -951,23 +946,30 @@ class WordbookWindow(Adw.ApplicationWindow):
         base.get_wn_wordlist(self._wn_instance, lambda wordlist: GLib.idle_add(self._on_wordlist_loaded, wordlist))
 
     def _on_wordlist_loaded(self, wordlist):
-        wordlist.sort(key=str.casefold)
         self._wn_wordlist = wordlist
-        utils.log_info(f"Wordlist loaded with {len(self._wn_wordlist)} words. Completions now available.")
+        utils.log_info(f"Wordlist loaded with {len(wordlist)} words. Completions now available.")
 
     def _complete_initialization(self):
-        """Finalizes the initialization process and shows the main welcome screen."""
+        """Finalizes initialization and runs any queued lookup, otherwise shows the welcome screen."""
         self._set_header_sensitive(True)
-        self._page_switch(Page.WELCOME)
 
-        if self.lookup_term:
-            self.trigger_search(self.lookup_term)
-        elif Settings.get().auto_paste_on_launch or self.auto_paste_requested:
-            self.queue_auto_paste()
+        pending, self._pending_search = self._pending_search, None
+        if pending is None and self.lookup_term:
+            pending = (self.lookup_term, True)
+
+        if pending:
+            self.trigger_search(*pending)
+        else:
+            self._page_switch(Page.WELCOME)
+            if Settings.get().auto_paste_on_launch or self.auto_paste_requested:
+                self.queue_auto_paste()
         self._search_entry.grab_focus_without_selecting()
 
     def _clear_definitions(self) -> None:
-        """Clears all definitions from the listbox."""
+        """Clears all definitions from the listbox, moving focus out of it first."""
+        focus = self.get_focus()
+        if focus is not None and focus.is_ancestor(self._definitions_listbox):
+            self._search_entry.grab_focus_without_selecting()
         while (child := self._definitions_listbox.get_first_child()) is not None:
             self._definitions_listbox.remove(child)
 
@@ -1056,14 +1058,7 @@ class WordbookWindow(Adw.ApplicationWindow):
         return wrap_box
 
     def _on_word_button_clicked(self, _button: Gtk.Button, word: str) -> None:
-        """Handles clicks on related word buttons, triggering a new search."""
-        self._search_entry.set_text(word)
-
-        if Settings.get().live_search and self._live_search_delay_timer is not None:
-            GLib.source_remove(self._live_search_delay_timer)
-            self._live_search_delay_timer = None
-
-        self.on_search_clicked()
+        self.trigger_search(word)
 
     def _populate_definitions(self, result: dict[str, Any]) -> None:
         """Populates the definitions listbox with the search results."""

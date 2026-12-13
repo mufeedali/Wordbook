@@ -185,47 +185,27 @@ def create_required_dirs() -> None:
 
 
 def fetch_definition(term: str, wn_instance: wn.Wordnet, accent: str = "us") -> dict[str, Any]:
-    """
-    Obtains the definition and pronunciation data for a term from WordNet.
-
-    Args:
-        term: The term to define.
-        wn_instance: The initialized Wordnet instance.
-        accent: The espeak-ng accent code.
-
-    Returns:
-        A dictionary containing the definition data without a top-level pronunciation.
-    """
+    """Obtain definition data from WordNet only (no espeak-ng)."""
     with WN_DATABASE_LOCK:
-        definition_data = get_definition(term, wn_instance, accent=accent)
+        return get_definition(term, wn_instance, accent=accent)
 
-    result = definition_data.get("result")
-    resolved_term = definition_data.get("term", term)
 
-    if not result or not resolved_term:
-        return definition_data
-
-    normalized_resolved_term = resolved_term.casefold()
-    needs_fallback = any(
-        synset_data.get("pronunciation") is None and synset_data["name"].casefold() == normalized_resolved_term
-        for pos_synsets in result.values()
-        for synset_data in pos_synsets
-    )
-
-    if not needs_fallback:
-        return definition_data
-
-    fallback_ipa = get_pronunciation(resolved_term, accent)
-    if not fallback_ipa:
-        return definition_data
-
-    fallback_pronunciation = PronunciationInfo(ipa=fallback_ipa, is_fallback=True)
-    for pos_synsets in result.values():
-        for synset_data in pos_synsets:
-            if synset_data.get("pronunciation") is None and synset_data["name"].casefold() == normalized_resolved_term:
-                synset_data["pronunciation"] = fallback_pronunciation
-
-    return definition_data
+def fill_fallback_ipa(data: dict[str, Any], accent: str = "us") -> None:
+    """Fill missing IPA for the resolved term's own synsets via espeak-ng."""
+    result, term = data.get("result"), data.get("term")
+    if not result or not term:
+        return
+    key = term.casefold()
+    targets = [
+        synset
+        for synsets in result.values()
+        for synset in synsets
+        if not synset.get("pronunciation") and synset["name"].casefold() == key
+    ]
+    if targets and (ipa := get_pronunciation(term, accent)):
+        pron = PronunciationInfo(ipa=ipa, is_fallback=True)
+        for synset in targets:
+            synset["pronunciation"] = pron
 
 
 def _normalize_lemma(lemma: str) -> str:
@@ -235,10 +215,10 @@ def _normalize_lemma(lemma: str) -> str:
 
 def _find_best_lemma_match(term: str, lemmas: list[str]) -> str:
     """Finds the best matching lemma for the search term, prioritizing exact matches."""
-    normalized_term = term.lower().strip()
+    normalized_term = term.casefold().strip()
 
     for lemma in lemmas:
-        if _normalize_lemma(lemma).lower() == normalized_term:
+        if _normalize_lemma(lemma).casefold() == normalized_term:
             return _normalize_lemma(lemma)
 
     diff_match = difflib.get_close_matches(term, lemmas, n=1, cutoff=0.8)
@@ -254,91 +234,72 @@ def _get_lemmas_from_related(matched_lemma: str, synset: wn.Synset, relation: st
     for related_synset in synset.get_related(relation):
         for lemma in related_synset.lemmas():
             normalized_lemma = _normalize_lemma(lemma)
-            if normalized_lemma.lower() != matched_lemma.lower() and normalized_lemma not in target_list:
+            if normalized_lemma.casefold() != matched_lemma.casefold() and normalized_lemma not in target_list:
                 target_list.append(normalized_lemma)
     return target_list
 
 
-def _extract_related_lemmas(synset: wn.Synset, matched_lemma: str) -> dict[str, list[str]]:
-    """Extracts synonyms, antonyms, similar terms, and 'also sees'."""
-    related: dict[str, list[str]] = {"syn": [], "ant": [], "sim": [], "also_sees": []}
-
-    related["syn"] = [
-        _normalize_lemma(lemma) for lemma in synset.lemmas() if _normalize_lemma(lemma).lower() != matched_lemma.lower()
-    ]
-
+def _extract_related_lemmas(
+    synset: wn.Synset, matched_lemma: str, lemmas: list[str] | None = None
+) -> dict[str, list[str]]:
+    """Extract synonyms, antonyms, similar terms, and 'also sees'."""
+    lemmas = lemmas if lemmas is not None else synset.lemmas()
+    matched_cf = matched_lemma.casefold()
+    related: dict[str, list[str]] = {
+        "syn": [n for lemma in lemmas if (n := _normalize_lemma(lemma)).casefold() != matched_cf],
+        "ant": [],
+        "sim": _get_lemmas_from_related(matched_lemma, synset, "similar"),
+        "also_sees": _get_lemmas_from_related(matched_lemma, synset, "also"),
+    }
     for sense in synset.senses():
         for ant_sense in sense.get_related("antonym"):
             ant_name = _normalize_lemma(ant_sense.word().lemma())
             if ant_name not in related["ant"]:
                 related["ant"].append(ant_name)
-
-    related["sim"] = _get_lemmas_from_related(matched_lemma, synset, "similar")
-    related["also_sees"] = _get_lemmas_from_related(matched_lemma, synset, "also")
-
     return related
 
 
 def get_definition(term: str, wn_instance: wn.Wordnet, accent: str = "us") -> dict[str, Any]:
-    """
-    Gets the definition from WordNet, processes it, and prepares data structure.
-
-    Args:
-        term: The term to define.
-        wn_instance: The initialized Wordnet instance.
-        accent: The espeak-ng accent code.
-
-    Returns:
-        A dictionary with the processed definition data ('term', 'result').
-    """
+    """Get processed definition data ('term', 'result') from WordNet."""
     first_match: str | None = None
     result_dict: dict[str, Any] = {pos: [] for pos in POS_MAP.values()}
-
-    synsets = wn_instance.synsets(term.lower())
-
+    synsets = wn_instance.synsets(term.casefold())
     if not synsets:
-        clean_def = {"term": term, "result": None}
-        return clean_def
+        return {"term": term, "result": None}
 
     for synset in synsets:
-        pos_tag = synset.pos
-        pos_name = POS_MAP.get(pos_tag)
+        pos_name = POS_MAP.get(synset.pos)
         if not pos_name:
-            utils.log_warning(f"Unknown POS tag encountered: {pos_tag} for term '{term}'")
-            pos_name = POS_MAP["u"]  # Default to 'unknown'
+            utils.log_warning(f"Unknown POS tag encountered: {synset.pos} for term '{term}'")
+            pos_name = POS_MAP["u"]
 
-        lemmas = synset.lemmas()
-        if not lemmas:
-            continue  # Skip synsets with no lemmas
-
+        forms = [w.lemma(data=True) for w in synset.words()]
+        if not forms:
+            continue
+        lemmas = [f.value for f in forms]
         matched_lemma = _find_best_lemma_match(term, lemmas)
         if first_match is None:
             first_match = matched_lemma
+        matched_cf = matched_lemma.casefold()
+        wn_pron = next(
+            (
+                _pick_pronunciation(f.pronunciations(), accent)
+                for f in forms
+                if _normalize_lemma(f.value).casefold() == matched_cf
+            ),
+            None,
+        )
+        result_dict[pos_name].append(
+            {
+                "name": matched_lemma,
+                "definition": synset.definition() or "No definition available.",
+                "examples": synset.examples() or [],
+                "pronunciation": wn_pron,
+                **_extract_related_lemmas(synset, matched_lemma, lemmas),
+            }
+        )
 
-        wn_pron = None
-        for word in synset.words():
-            if _normalize_lemma(word.lemma(data=False)).lower() == matched_lemma.lower():
-                form = word.lemma(data=True)
-                wn_pron = _pick_pronunciation(form.pronunciations(), accent)
-                break
-
-        related_lemmas = _extract_related_lemmas(synset, matched_lemma)
-
-        synset_data: dict[str, Any] = {
-            "name": matched_lemma,
-            "definition": synset.definition() or "No definition available.",
-            "examples": synset.examples() or [],
-            "pronunciation": wn_pron,
-            **related_lemmas,
-        }
-
-        result_dict[pos_name].append(synset_data)
-
-    clean_def = {
-        "term": first_match or term,
-        "result": result_dict,
-    }
-    return clean_def
+    return {"term": first_match or term, "result": result_dict}
 
 
 @lru_cache(maxsize=128)
@@ -433,6 +394,7 @@ def get_wn_wordlist(wn_instance: wn.Wordnet, on_complete: Callable[[list[str]], 
         try:
             with WN_DATABASE_LOCK:
                 lemmas = wn_instance.lemmas()
+            lemmas.sort(key=str.casefold)
             utils.log_info(f"WordNet wordlist fetched ({len(lemmas)} lemmas).")
             on_complete(lemmas)
         except Exception as e:
@@ -441,32 +403,6 @@ def get_wn_wordlist(wn_instance: wn.Wordnet, on_complete: Callable[[list[str]], 
 
     utils.log_info("Fetching WordNet wordlist...")
     threading.Thread(target=fetch, daemon=True).start()
-
-
-def format_output(text: str, wn_instance: wn.Wordnet, accent: str = "us") -> dict[str, Any] | None:
-    """
-    Determines colors, handles special commands (fortune, exit), and fetches definitions.
-
-    Args:
-        text: The input text (search term or command).
-        wn_instance: The initialized Wordnet instance.
-        accent: The espeak-ng accent code.
-
-    Returns:
-        A dictionary containing definition data, or None if input is invalid/empty.
-        Exits the program for specific commands.
-    """
-    if text and not text.isspace():
-        cleaned_text = clean_search_terms(text)
-        if cleaned_text:
-            definition_data = fetch_definition(cleaned_text, wn_instance, accent=accent)
-            return definition_data
-        else:
-            utils.log_info(f"Input '{text}' became empty after cleaning.")
-            return None
-    else:
-        utils.log_info(f"Input text is empty or whitespace: '{text}'")
-        return None
 
 
 def read_term(text: str, speed: int = 120, accent: str = "us", ipa: str | None = None) -> None:
