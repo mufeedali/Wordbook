@@ -10,7 +10,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-PACKAGES = ["pydantic", "rapidfuzz"]
+PACKAGES = ["msgspec", "rapidfuzz"]
 PYTHON_VERSION = "3.14"
 ABI = "cp314"
 ARCHES = {

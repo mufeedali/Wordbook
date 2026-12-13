@@ -32,7 +32,7 @@ Wordbook
 * Python 3.12+ [Arch: `python`]
 * Python modules:
     * RapidFuzz [Arch: `python-rapidfuzz`]
-    * Pydantic [Arch: `python-pydantic`]
+    * msgspec [Arch: `python-msgspec`]
     * Python GObject [Arch: `python-gobject`]
     * ONLY if using Python versions older than 3.14, backports.zstd [Arch: `python-backports-zstd`]
 * eSpeak-ng (For pronunciations and audio) [Arch: `espeak-ng`]

@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+import msgspec
 
 from wordbook import utils
 
@@ -46,55 +45,67 @@ class PronunciationAccent(Enum):
         return list(PronunciationAccent).index(self)
 
 
-class BehaviorSettings(BaseModel):
+class BehaviorSettings(msgspec.Struct):
     """Settings related to application behavior."""
 
-    live_search: bool = Field(default=True, description="Enable live search")
-    double_click: bool = Field(default=False, description="Search on double click")
-    pronunciations_accent: str = Field(default="us", description="Pronunciation accent")
-    auto_paste_on_launch: bool = Field(default=False, description="Auto paste from clipboard on launch")
+    live_search: bool = True
+    double_click: bool = False
+    pronunciations_accent: str = PronunciationAccent.US.code
+    auto_paste_on_launch: bool = False
 
-    @field_validator("pronunciations_accent")
-    @classmethod
-    def validate_accent(cls, accent: str) -> str:
-        """Validate pronunciation accent."""
-        if accent not in [a.code for a in PronunciationAccent]:
-            return PronunciationAccent.US.code  # Default fallback
-        return accent
+    def __post_init__(self) -> None:
+        if self.pronunciations_accent not in [a.code for a in PronunciationAccent]:
+            self.pronunciations_accent = PronunciationAccent.US.code
 
 
-class AppearanceSettings(BaseModel):
+class AppearanceSettings(msgspec.Struct):
     """Settings related to application appearance."""
 
-    force_dark_mode: bool = Field(default=False, description="Force dark mode")
+    force_dark_mode: bool = False
 
 
-class StateSettings(BaseModel):
+class StateSettings(msgspec.Struct):
     """State settings."""
 
-    history: list[str] = Field(default_factory=list, description="Search history")
-    favorites: list[str] = Field(default_factory=list, description="Favorite search terms")
-    window_width: int = Field(default=400, description="Window width")
-    window_height: int = Field(default=600, description="Window height")
+    history: list[str] = msgspec.field(default_factory=list)
+    favorites: list[str] = msgspec.field(default_factory=list)
+    window_width: int = 400
+    window_height: int = 600
 
-    @field_validator("history")
-    @classmethod
-    def validate_history(cls, v: list[str]) -> list[str]:
-        """Validate and limit history size."""
-        # Keep only last 20 items
-        return v[-20:] if len(v) > 20 else v
+    def __post_init__(self) -> None:
+        self.history = self.history[-20:]
 
 
-class WordbookSettings(BaseModel):
+class WordbookSettings(msgspec.Struct):
     """Main settings model for Wordbook application."""
 
-    behavior: BehaviorSettings = Field(default_factory=BehaviorSettings)
-    appearance: AppearanceSettings = Field(default_factory=AppearanceSettings)
-    state: StateSettings = Field(default_factory=StateSettings)
+    behavior: BehaviorSettings = msgspec.field(default_factory=BehaviorSettings)
+    appearance: AppearanceSettings = msgspec.field(default_factory=AppearanceSettings)
+    state: StateSettings = msgspec.field(default_factory=StateSettings)
+
+
+def _convert_per_field[T: msgspec.Struct](data: Any, cls: type[T]) -> T:
+    """Convert data to cls, falling back to the default for each invalid field."""
+    if not isinstance(data, dict):
+        utils.log_warning(f"Ignoring invalid {cls.__name__}: {data!r}")
+        return cls()
+    values = {}
+    for field in msgspec.structs.fields(cls):
+        if field.encode_name not in data:
+            continue
+        value = data[field.encode_name]
+        if isinstance(field.type, type) and issubclass(field.type, msgspec.Struct):
+            values[field.name] = _convert_per_field(value, field.type)
+            continue
+        try:
+            values[field.name] = msgspec.convert(value, field.type, strict=False)
+        except msgspec.ValidationError:
+            utils.log_warning(f"Ignoring invalid setting {field.encode_name}: {value!r}")
+    return cls(**values)
 
 
 class Settings:
-    """Manages all the settings of the application using Pydantic models."""
+    """Manages all the settings of the application."""
 
     _autosave_disabled: bool = False
     _instance: Settings | None = None
@@ -138,10 +149,8 @@ class Settings:
     def _load_from_json(self) -> None:
         """Load settings from JSON file."""
         try:
-            with open(self._config_file, "r") as f:
-                data = json.load(f)
-
-            self._settings = WordbookSettings.model_validate(data)
+            data = msgspec.json.decode(self._config_file.read_bytes())
+            self._settings = _convert_per_field(data, WordbookSettings)
             utils.log_info("Loaded settings from JSON configuration")
 
         except Exception as e:
@@ -153,8 +162,7 @@ class Settings:
     def _save_settings(self) -> None:
         """Save settings to JSON file."""
         try:
-            with open(self._config_file, "w") as f:
-                json.dump(self._settings.model_dump(), f, indent=4)
+            self._config_file.write_bytes(msgspec.json.format(msgspec.json.encode(self._settings), indent=4))
             utils.log_debug("Settings saved successfully")
         except Exception as e:
             utils.log_error(f"Failed to save settings: {e}")

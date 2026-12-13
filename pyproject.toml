@@ -4,7 +4,7 @@ dynamic = ["version"]
 requires-python = ">=3.12"
 dependencies = [
     "backports.zstd>=1.8.1; python_version < '3.14'",
-    "pydantic>=2.12.5",
+    "msgspec>=0.22.0",
     "rapidfuzz>=3.14.7",
     "wn>=1.0.0",
 ]
