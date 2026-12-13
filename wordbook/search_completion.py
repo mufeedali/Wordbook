@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 from gi.repository import Gdk, GLib, Gtk, Pango
@@ -24,6 +25,9 @@ class SearchCompletion:
         self._activate = activate
         self._enabled = False
         self._items: list[str] = []
+        self._gen = 0
+        self._computing = False
+        self._pending_text: str | None = None
         self._listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self._listbox.set_activate_on_single_click(True)
         self._listbox.set_focusable(False)
@@ -71,7 +75,34 @@ class SearchCompletion:
             self.hide()
             return
 
-        self._items = self._item_provider(text, self._MAX_ITEMS)
+        self._listbox.unselect_all()
+        if self._computing:
+            self._pending_text = text
+        else:
+            self._compute(text)
+
+    def _compute(self, text: str) -> None:
+        self._computing = True
+        self._pending_text = None
+        threading.Thread(target=self._compute_thread, args=(text, self._gen), daemon=True).start()
+
+    def _compute_thread(self, text: str, gen: int) -> None:
+        items: list[str] = []
+        try:
+            items = self._item_provider(text, self._MAX_ITEMS)
+        finally:
+            GLib.idle_add(self._on_items_computed, gen, items)
+
+    def _on_items_computed(self, gen: int, items: list[str]) -> bool:
+        self._computing = False
+        if self._pending_text is not None:
+            self._compute(self._pending_text)
+        elif gen == self._gen and self._enabled and self.entry_has_focus():
+            self._show(items)
+        return False
+
+    def _show(self, items: list[str]) -> None:
+        self._items = items
         self._listbox.remove_all()
         if not self._items:
             self.hide()
@@ -95,6 +126,8 @@ class SearchCompletion:
         self.hide()
 
     def hide(self) -> None:
+        self._gen += 1
+        self._pending_text = None
         self._listbox.unselect_all()
         self._set_entry_active(False)
         if self._popover.get_visible():
