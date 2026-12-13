@@ -228,10 +228,10 @@ def _find_best_lemma_match(term: str, lemmas: list[str]) -> str:
     return _normalize_lemma(lemmas[0]) if lemmas else ""
 
 
-def _get_lemmas_from_related(matched_lemma: str, synset: wn.Synset, relation: str) -> list[str]:
+def _get_lemmas_from_related(matched_lemma: str, related_synsets: list[wn.Synset]) -> list[str]:
     """Get normalized lemmas from a relation group."""
     target_list: list[str] = []
-    for related_synset in synset.get_related(relation):
+    for related_synset in related_synsets:
         for lemma in related_synset.lemmas():
             normalized_lemma = _normalize_lemma(lemma)
             if normalized_lemma.casefold() != matched_lemma.casefold() and normalized_lemma not in target_list:
@@ -245,11 +245,12 @@ def _extract_related_lemmas(
     """Extract synonyms, antonyms, similar terms, and 'also sees'."""
     lemmas = lemmas if lemmas is not None else synset.lemmas()
     matched_cf = matched_lemma.casefold()
+    relations = synset.relations("similar", "also")
     related: dict[str, list[str]] = {
         "syn": [n for lemma in lemmas if (n := _normalize_lemma(lemma)).casefold() != matched_cf],
         "ant": [],
-        "sim": _get_lemmas_from_related(matched_lemma, synset, "similar"),
-        "also_sees": _get_lemmas_from_related(matched_lemma, synset, "also"),
+        "sim": _get_lemmas_from_related(matched_lemma, relations.get("similar", [])),
+        "also_sees": _get_lemmas_from_related(matched_lemma, relations.get("also", [])),
     }
     for sense in synset.senses():
         for ant_sense in sense.get_related("antonym"):
@@ -273,19 +274,19 @@ def get_definition(term: str, wn_instance: wn.Wordnet, accent: str = "us") -> di
             utils.log_warning(f"Unknown POS tag encountered: {synset.pos} for term '{term}'")
             pos_name = POS_MAP["u"]
 
-        forms = [w.lemma(data=True) for w in synset.words()]
-        if not forms:
+        words = synset.words()
+        if not words:
             continue
-        lemmas = [f.value for f in forms]
+        lemmas = [word.lemma() for word in words]
         matched_lemma = _find_best_lemma_match(term, lemmas)
         if first_match is None:
             first_match = matched_lemma
         matched_cf = matched_lemma.casefold()
         wn_pron = next(
             (
-                _pick_pronunciation(f.pronunciations(), accent)
-                for f in forms
-                if _normalize_lemma(f.value).casefold() == matched_cf
+                _pick_pronunciation(word.lemma(data=True).pronunciations(), accent)
+                for word, lemma in zip(words, lemmas)
+                if _normalize_lemma(lemma).casefold() == matched_cf
             ),
             None,
         )
