@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa
+from gi.repository import Adw, Gio, GLib  # noqa
 
 from wordbook import base, utils
 from wordbook.constants import RES_PATH
@@ -147,18 +147,11 @@ class Application(Adw.Application):
 
     def on_about(self, _action, _param):
         """Callback for the 'about' action to display the application's about window."""
-        about_window = Adw.AboutDialog()
-        about_window.set_application_icon(self.app_id)
-        about_window.set_application_name(_("Wordbook"))
-        about_window.set_version(self.version)
+        about_window = Adw.AboutDialog.new_from_appdata(f"{RES_PATH}/metainfo.xml", self.version)
         about_window.set_comments(_("Look up definitions for words"))
-        about_window.set_developer_name("Mufeed Ali")
         about_window.set_translator_credits(_("translator-credits"))
-        about_window.set_license_type(Gtk.License.GPL_3_0)
-        about_window.set_website("https://apps.gnome.org/Wordbook")
-        about_window.add_link(_("Source Code"), "https://github.com/mufeedali/Wordbook")
-        about_window.set_issue_url("https://github.com/mufeedali/Wordbook/issues")
         about_window.set_copyright(_("Copyright © 2016-2026 Mufeed Ali"))
+        about_window.add_link(_("Source Code"), "https://github.com/mufeedali/Wordbook")
         about_window.present(self.win)
 
     def on_quit(self, _action, _param):

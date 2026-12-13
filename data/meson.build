@@ -1,5 +1,4 @@
 subdir('icons')
-subdir('resources')
 
 if get_option('install_wn_db')
   custom_target('wn-db',
@@ -59,6 +58,8 @@ if appstreamcli.found()
     args: ['validate', '--no-net', appstream_file.full_path()]
   )
 endif
+
+subdir('resources')
 
 conf = configuration_data()
 

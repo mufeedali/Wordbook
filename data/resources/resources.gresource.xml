@@ -2,6 +2,7 @@
 <gresources>
   <gresource prefix="/dev/mufeed/Wordbook/">
     <file compressed="true">style.css</file>
+    <file compressed="true">metainfo.xml</file>
     <file
             compressed="true"
             preprocess="xml-stripblanks"

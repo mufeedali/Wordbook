@@ -11,10 +11,17 @@ blueprints = custom_target('blueprints',
   command: [find_program('blueprint-compiler'), 'batch-compile', '@OUTPUT@', '@CURRENT_SOURCE_DIR@', '@INPUT@'],
 )
 
+metainfo_resource = custom_target(
+  'metainfo-resource',
+  input: appstream_file,
+  output: 'metainfo.xml',
+  command: [find_program('cp'), '@INPUT@', '@OUTPUT@'],
+)
+
 gnome.compile_resources(
   'resources',
   'resources.gresource.xml',
-  dependencies: blueprints,
+  dependencies: [blueprints, metainfo_resource],
   gresource_bundle: true,
   install: true,
   install_dir: pkgdatadir,
