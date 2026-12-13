@@ -3,9 +3,9 @@ name = "Wordbook"
 dynamic = ["version"]
 requires-python = ">=3.12"
 dependencies = [
-    "backports.zstd>=1.2.0; python_version < '3.14'",
+    "backports.zstd>=1.8.1; python_version < '3.14'",
     "pydantic>=2.12.5",
-    "rapidfuzz>=3.14.3",
+    "rapidfuzz>=3.14.7",
     "wn>=1.0.0",
 ]
 
@@ -33,9 +33,10 @@ reportMissingModuleSource = "none"
 
 [dependency-groups]
 dev = [
-    "pip>=26.0.1",
-    "pygobject-stubs>=2.16.0",
-    "ty>=0.0.17",
+    "pip>=26.3.1",
+    "pygobject-stubs>=2.20.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
 ]
 
 [tool.uv.sources]
