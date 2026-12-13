@@ -27,8 +27,8 @@ Wordbook
 
 ## Requirements
 
-* GTK 4.16+ [Arch: `gtk4`]
-* libadwaita 1.7.0+ [Arch: `libadwaita`]
+* GTK 4.24+ [Arch: `gtk4`]
+* libadwaita 1.10+ [Arch: `libadwaita`]
 * Python 3.12+ [Arch: `python`]
 * Python modules:
     * RapidFuzz [Arch: `python-rapidfuzz`]

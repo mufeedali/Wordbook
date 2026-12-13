@@ -10,12 +10,12 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-PACKAGES = ["pydantic", "rapidfuzz", "backports.zstd"]
-PYTHON_VERSION = "3.13"
-ABI = "cp313"
+PACKAGES = ["pydantic", "rapidfuzz"]
+PYTHON_VERSION = "3.14"
+ABI = "cp314"
 ARCHES = {
-    "x86_64": "manylinux_2_17_x86_64",
-    "aarch64": "manylinux_2_17_aarch64",
+    "x86_64": ["manylinux_2_17_x86_64", "manylinux_2_28_x86_64"],
+    "aarch64": ["manylinux_2_17_aarch64", "manylinux_2_28_aarch64"],
 }
 
 
@@ -44,8 +44,8 @@ def find_pypi_url(filename):
     return None
 
 
-def download_wheels(temp_dir, arch, platform_tag):
-    print(f"--> Resolving and downloading for {arch} ({platform_tag})...", file=sys.stderr)
+def download_wheels(temp_dir, arch, platform_tags):
+    print(f"--> Resolving and downloading for {arch} ({', '.join(platform_tags)})...", file=sys.stderr)
     dest = Path(temp_dir) / arch
     dest.mkdir()
 
@@ -63,9 +63,10 @@ def download_wheels(temp_dir, arch, platform_tag):
         "cp",
         "--abi",
         ABI,
-        "--platform",
-        platform_tag,
-    ] + PACKAGES
+    ]
+    for tag in platform_tags:
+        cmd += ["--platform", tag]
+    cmd += PACKAGES
 
     try:
         subprocess.run(cmd, check=True, capture_output=True)
@@ -80,8 +81,8 @@ def download_wheels(temp_dir, arch, platform_tag):
 def generate_sources():
     with tempfile.TemporaryDirectory() as temp_dir:
         results = {}
-        for arch, tag in ARCHES.items():
-            results[arch] = download_wheels(temp_dir, arch, tag)
+        for arch, tags in ARCHES.items():
+            results[arch] = download_wheels(temp_dir, arch, tags)
 
         all_filenames = set()
         for arch in ARCHES:
