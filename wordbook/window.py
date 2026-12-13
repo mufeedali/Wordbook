@@ -696,6 +696,7 @@ class WordbookWindow(Adw.ApplicationWindow):
             selectable=True,
             extra_menu=self._def_extra_menu_model,
             css_classes=[
+                "document",
                 "definition",
             ],
         )
@@ -715,6 +716,7 @@ class WordbookWindow(Adw.ApplicationWindow):
                 selectable=True,
                 extra_menu=self._def_extra_menu_model,
             )
+            example_label.add_css_class("document")
             example_label.add_css_class("example-text")
 
             click = Gtk.GestureClick.new()
