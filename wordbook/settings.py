@@ -25,7 +25,7 @@ class PronunciationAccent(Enum):
         self.display_name = display_name
 
     @classmethod
-    def from_code(cls, code: str) -> "PronunciationAccent":
+    def from_code(cls, code: str) -> PronunciationAccent:
         """Get accent enum from code string."""
         for accent in cls:
             if accent.code == code:
@@ -33,7 +33,7 @@ class PronunciationAccent(Enum):
         return cls.US  # Default fallback
 
     @classmethod
-    def from_index(cls, index: int) -> "PronunciationAccent":
+    def from_index(cls, index: int) -> PronunciationAccent:
         """Get accent enum from index."""
         accents = list(cls)
         if 0 <= index < len(accents):

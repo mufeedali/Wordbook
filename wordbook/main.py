@@ -11,10 +11,10 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa
 
-from wordbook import base, utils  # noqa
-from wordbook.constants import RES_PATH  # noqa
-from wordbook.window import WordbookWindow  # noqa
-from wordbook.settings import Settings  # noqa
+from wordbook import base, utils
+from wordbook.constants import RES_PATH
+from wordbook.window import WordbookWindow
+from wordbook.settings import Settings
 
 
 class Application(Adw.Application):

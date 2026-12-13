@@ -19,7 +19,7 @@ from wordbook.constants import WN_FILE_VERSION
 if sys.version_info >= (3, 14):
     from compression import zstd
 else:
-    import backports.zstd as zstd
+    from backports import zstd
 
 
 class DatabaseManager:
