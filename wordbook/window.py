@@ -43,13 +43,11 @@ class Page(str, Enum):
 
 
 class HistoryObject(GObject.Object):
-    term = ""
-    is_favorite = False
+    term = GObject.Property(type=str, default="")
+    is_favorite = GObject.Property(type=bool, default=False)
 
     def __init__(self, term, is_favorite=False):
-        super().__init__()
-        self.term = term
-        self.is_favorite = is_favorite
+        super().__init__(term=term, is_favorite=is_favorite)
 
 
 @Gtk.Template(resource_path=f"{RES_PATH}/ui/window.ui")
@@ -132,7 +130,6 @@ class WordbookWindow(Adw.ApplicationWindow):
         self._search_history = Gio.ListStore.new(HistoryObject)
         self._history_listbox.bind_model(self._search_history, self._create_history_label)
         self._history_listbox.connect("row-activated", self._on_history_item_activated)
-        self._search_history.connect("items-changed", self._on_history_items_changed)
 
         self.connect("notify::is-active", self._on_is_active_changed)
         self._search_entry.set_input_interceptor(self)
@@ -551,11 +548,6 @@ class WordbookWindow(Adw.ApplicationWindow):
             if self._main_split_view.get_collapsed():
                 self._main_split_view.set_show_sidebar(False)
 
-    def _on_history_items_changed(self, store, position, removed, added):
-        """Applies styling to newly added history rows."""
-        if added > 0:
-            GLib.idle_add(self._apply_styling_to_new_rows, store, position, added)
-
     def on_toggle_sidebar(self, action, param):
         """Action handler to toggle the sidebar."""
         self._split_view_toggle_button.set_active(not self._split_view_toggle_button.get_active())
@@ -564,15 +556,6 @@ class WordbookWindow(Adw.ApplicationWindow):
         """Action handler to toggle the menu."""
         self._menu_button.grab_focus()
         self._menu_button.set_active(not self._menu_button.get_active())
-
-    def _apply_styling_to_new_rows(self, store, position, added):
-        """Waits for rows to be created, then applies styling."""
-        for i in range(position, position + added):
-            item = store.get_item(i)
-            row = self._history_listbox.get_row_at_index(i)
-            if row:
-                self._update_row_visuals(row, item)
-        return False
 
     def _add_to_history(self, text):
         """Adds a term to the history, moving it to the top if it already exists."""
@@ -764,8 +747,11 @@ class WordbookWindow(Adw.ApplicationWindow):
             margin_start=32,
         )
 
-    def _create_history_label(self, element):
+    def _create_history_label(self, element: HistoryObject) -> Gtk.ListBoxRow:
         """Factory method to create a history row widget."""
+        row = Gtk.ListBoxRow(css_classes=["history-item"], visible=self._is_row_shown(element))
+        Adw.bind_property_to_css_class(element, "is-favorite", row, "favorite-item", GObject.BindingFlags.SYNC_CREATE)
+
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, visible=True, spacing=8)
 
         content_box = Gtk.Box(
@@ -787,7 +773,6 @@ class WordbookWindow(Adw.ApplicationWindow):
         content_box.append(label)
 
         favorite_button = Gtk.Button(
-            icon_name="starred-symbolic" if element.is_favorite else "non-starred-symbolic",
             margin_top=4,
             margin_bottom=4,
             valign=Gtk.Align.CENTER,
@@ -796,11 +781,18 @@ class WordbookWindow(Adw.ApplicationWindow):
         favorite_button.add_css_class("flat")
         favorite_button.add_css_class("circular")
         favorite_button.connect("clicked", self._on_favorite_toggled, element)
+        element.bind_property(
+            "is-favorite",
+            favorite_button,
+            "icon-name",
+            GObject.BindingFlags.SYNC_CREATE,
+            lambda _binding, favorite: "starred-symbolic" if favorite else "non-starred-symbolic",
+        )
 
         box.append(content_box)
         box.append(favorite_button)
-
-        return box
+        row.set_child(box)
+        return row
 
     def _on_favorite_toggled(self, button: Gtk.Button, item: HistoryObject):
         """Toggles the favorite status of a history item and updates the UI."""
@@ -815,21 +807,10 @@ class WordbookWindow(Adw.ApplicationWindow):
 
         row = button.get_ancestor(Gtk.ListBoxRow)
         if row:
-            self._update_row_visuals(row, item)
+            row.set_visible(self._is_row_shown(item))
 
-    def _update_row_visuals(self, row: Gtk.ListBoxRow, item: HistoryObject):
-        """Updates the icon, CSS class, and visibility of a history row."""
-        box = row.get_child()
-        favorite_button: Gtk.ToggleButton = box.get_last_child()
-        favorite_button.set_icon_name("starred-symbolic" if item.is_favorite else "non-starred-symbolic")
-
-        row.add_css_class("history-item")
-        if item.is_favorite:
-            row.add_css_class("favorite-item")
-        else:
-            row.remove_css_class("favorite-item")
-
-        row.set_visible(not self._show_favorites_only or item.is_favorite)
+    def _is_row_shown(self, item: HistoryObject) -> bool:
+        return not self._show_favorites_only or item.is_favorite
 
     def _toggle_favorites_filter(self):
         """Toggles the visibility of history items based on their favorite status."""
@@ -843,7 +824,7 @@ class WordbookWindow(Adw.ApplicationWindow):
             item = self._search_history.get_item(i)
             row = self._history_listbox.get_row_at_index(i)
             if row:
-                row.set_visible(not self._show_favorites_only or item.is_favorite)
+                row.set_visible(self._is_row_shown(item))
 
     def _new_error(self, primary_text, secondary_text) -> None:
         """Shows an error dialog."""
