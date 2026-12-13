@@ -84,9 +84,6 @@ class WordbookWindow(Adw.ApplicationWindow):
     _search_fail_description_label: Gtk.Label = Gtk.Template.Child("search_fail_description_label")
     _exit_button: Gtk.Button = Gtk.Template.Child("exit_button")
 
-    # Event Controllers
-    _key_ctrlr: Gtk.EventControllerKey = Gtk.Template.Child("key_ctrlr")
-
     # WordNet
     _wn_instance: base.wn.Wordnet | None = None
     _wn_wordlist: list[str] = []
@@ -138,7 +135,7 @@ class WordbookWindow(Adw.ApplicationWindow):
         self._search_history.connect("items-changed", self._on_history_items_changed)
 
         self.connect("notify::is-active", self._on_is_active_changed)
-        self._key_ctrlr.connect("key-pressed", self._on_key_pressed)
+        self._search_entry.set_input_interceptor(self)
 
         self._search_fail_description_label.connect("activate-link", self._on_link_activated)
         self.search_button.connect("clicked", self.on_search_clicked)
@@ -543,24 +540,6 @@ class WordbookWindow(Adw.ApplicationWindow):
         if data.startswith("search;"):
             self.trigger_search(data[7:])
         return Gdk.EVENT_STOP
-
-    def _on_key_pressed(self, _button, keyval, _keycode, state):
-        """Handles key presses for quick search functionality when the search entry is not focused."""
-        modifiers = state & Gtk.accelerator_get_default_mod_mask()
-        shift_mask = Gdk.ModifierType.SHIFT_MASK
-        unicode_key_val = Gdk.keyval_to_unicode(keyval)
-
-        if (
-            GLib.unichar_isgraph(chr(unicode_key_val))
-            and modifiers in (shift_mask, 0)
-            and not self._completion.entry_has_focus()
-        ):
-            self._search_entry.grab_focus_without_selecting()
-            text = self._search_entry.get_text() + chr(unicode_key_val)
-            self._search_entry.set_text(text)
-            self._search_entry.set_position(len(text))
-            return Gdk.EVENT_STOP
-        return Gdk.EVENT_PROPAGATE
 
     def _on_history_item_activated(self, _widget, row: Gtk.ListBoxRow):
         """Handles clicks on history items, triggering a search for that term."""
