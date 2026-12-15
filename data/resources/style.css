@@ -77,38 +77,6 @@ entry.completion-entry.completion-active {
     }
 }
 
-@media (prefers-contrast: more) {
-    .favorite-item {
-        background-color: color-mix(in srgb, var(--accent-color) 28%, transparent);
-        box-shadow: inset 3px 0 0 var(--accent-color);
-    }
-
-    .favorite-item:hover {
-        background-color: color-mix(in srgb, var(--accent-color) 36%, transparent);
-    }
-
-    .favorite-item:dir(rtl) {
-        box-shadow: inset -3px 0 0 var(--accent-color);
-    }
-
-    listbox row.favorite-item {
-        background-color: color-mix(in srgb, var(--accent-color) 24%, transparent);
-        box-shadow: inset 3px 0 0 var(--accent-color);
-    }
-
-    listbox row.favorite-item:dir(rtl) {
-        box-shadow: inset -3px 0 0 var(--accent-color);
-    }
-
-    listbox row.favorite-item:hover {
-        background-color: color-mix(in srgb, var(--accent-color) 32%, transparent);
-    }
-
-    listbox row.favorite-item:selected {
-        background-color: color-mix(in srgb, var(--accent-color) 44%, transparent);
-    }
-}
-
 popover.completion-popover.background > contents {
     padding: 0;
     border-top-width: 0;
