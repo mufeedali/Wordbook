@@ -81,6 +81,13 @@ search_provider_dir = join_paths(get_option('prefix'), get_option('datadir'), 'g
 service_dir = join_paths(get_option('prefix'), get_option('datadir'), 'dbus-1', 'services')
 
 configure_file(
+  input: '@0@.service.in'.format(base_id),
+  output: '@0@.service'.format(application_id),
+  configuration: conf,
+  install_dir: service_dir,
+)
+
+configure_file(
   input: '@0@.SearchProvider.ini'.format(base_id),
   output: '@0@.SearchProvider.ini'.format(application_id),
   configuration: conf,
