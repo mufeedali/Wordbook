@@ -4,6 +4,7 @@ Name=Wordbook
 Exec=wordbook
 Comment=Look up definitions for words
 Terminal=false
+DBusActivatable=true
 Type=Application
 Icon=@app-id@
 Categories=Dictionary;Education;GTK;
