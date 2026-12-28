@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: wordbook\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-04-11 09:59+0530\n"
-"PO-Revision-Date: 2026-05-29 02:36+0800\n"
+"PO-Revision-Date: 2026-12-29 01:15+0800\n"
 "Last-Translator: Peter Dave Hello <hsu@peterdavehello.org>\n"
 "Language-Team: \n"
 "Language: zh_TW\n"
@@ -206,6 +206,12 @@ msgstr "正在載入詞彙表"
 #: wordbook/window.py:279
 msgid "The word list is still loading. Please try again in a moment."
 msgstr "詞彙表仍在載入中，請稍後再試。"
+
+# llm-generated
+#: wordbook/window.py:380
+#, python-brace-format
+msgid "Did you mean: {suggestions}?"
+msgstr "您想查的是 {suggestions} 嗎？"
 
 #: wordbook/window.py:513
 msgid "History cleared"
